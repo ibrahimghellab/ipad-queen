@@ -1,7 +1,7 @@
 /* ============================================================
    iPad Queen — Admin dashboard (Version Supabase & Auth)
    ============================================================ */
-import { DB, WILAYAS, CATEGORY_LABELS, formatDZD, supabase } from './data.js';
+import { DB, CATEGORY_LABELS, formatDZD, supabase } from './data.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const loginView = document.getElementById('login-view');
@@ -83,26 +83,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  function fileToWebp(file, quality){
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth;
-          canvas.height = img.naturalHeight;
-          canvas.getContext('2d').drawImage(img, 0, 0);
-          resolve(canvas.toDataURL('image/webp', quality));
-        };
-        img.onerror = () => reject(new Error('image-decode-failed'));
-        img.src = e.target.result;
-      };
-      reader.onerror = () => reject(new Error('read-failed'));
-      reader.readAsDataURL(file);
-    });
-  }
-
   imgFileInput.addEventListener('change', async () => {
     const files = Array.from(imgFileInput.files || []);
     let skippedSize = 0, skippedMax = 0, failed = 0;
@@ -138,15 +118,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderImagesGrid();
   });
 
+  // ENREGISTREMENT DES TARIFS DE LIVRAISON (Lecture dynamique du DOM)
   document.getElementById('save-shipping-btn').addEventListener('click', async () => {
     const ratesArray = [];
-    WILAYAS.forEach(w => {
-      const stopDesk = parseInt(document.querySelector(`[data-ship-stopdesk="${w}"]`).value, 10) || 0;
-      const home = parseInt(document.querySelector(`[data-ship-home="${w}"]`).value, 10) || 0;
-      ratesArray.push({ wilaya: w, rate_desk: stopDesk, rate_home: home });
+    const rows = document.querySelectorAll('#admin-shipping-table tr');
+
+    rows.forEach(row => {
+      const stopInput = row.querySelector('[data-ship-stopdesk]');
+      const homeInput = row.querySelector('[data-ship-home]');
+      if (stopInput && homeInput) {
+        const w = stopInput.dataset.shipStopdesk;
+        ratesArray.push({
+          wilaya: w,
+          rate_desk: parseInt(stopInput.value, 10) || 0,
+          rate_home: parseInt(homeInput.value, 10) || 0
+        });
+      }
     });
+
     const ok = await DB.saveShippingRates(ratesArray);
     toastAdmin(ok ? 'Tarifs de livraison enregistrés' : "⚠️ Échec de l'enregistrement");
+    if (ok) await renderAll();
   });
 
   const modal = document.getElementById('product-modal');
@@ -232,11 +224,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('kpi-featured').textContent = products.filter(p => p.featured).length;
     document.getElementById('kpi-orders').textContent = orders.length;
 
+    // Rendu table produits
     document.getElementById('admin-products-table').innerHTML = products.map(p => `
       <tr>
         <td>${(p.images && p.images[0]) || p.image ? `<img src="${(p.images && p.images[0]) || p.image}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;">` : `<div style="width:44px;height:44px;border-radius:10px;background:var(--blush);"></div>`}</td>
         <td><b>${p.name}</b><br><span style="color:var(--ink-soft);font-size:12px;">${p.storage} · ${p.color}</span></td>
-        <td><span class="tag-pill">${CATEGORY_LABELS[p.category]}</span></td>
+        <td><span class="tag-pill">${CATEGORY_LABELS[p.category] || p.category}</span></td>
         <td>${formatDZD(p.price)}</td>
         <td>${p.stock}</td>
         <td>${p.stock === 0 ? '<span style="color:#c94b4b;font-weight:600;">Rupture</span>' : p.featured ? '<span style="color:#1f9d55;font-weight:600;">Vedette</span>' : 'Actif'}</td>
@@ -248,6 +241,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         </td>
       </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--ink-soft);padding:26px;">Aucun produit pour le moment.</td></tr>`;
 
+    // Rendu table commandes
     const ORDER_STATUSES = ['Nouvelle','Confirmée','Expédiée','Livrée','Annulée'];
     document.getElementById('admin-orders-table').innerHTML = orders.map(o => `
       <tr>
@@ -264,17 +258,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         <td><button class="icon-btn danger" data-order-del="${o.id}" aria-label="Supprimer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></td>
       </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--ink-soft);padding:26px;">Aucune commande pour le moment.</td></tr>`;
 
-    document.getElementById('admin-shipping-table').innerHTML = WILAYAS.map(w => {
+    // Rendu table tarifs livraison depuis Supabase
+    const wilayasList = Object.keys(ratesData);
+    document.getElementById('admin-shipping-table').innerHTML = wilayasList.map(w => {
       const r = ratesData[w] || { rate_desk: 0, rate_home: 0 };
       return `
         <tr>
-          <td>${w}</td>
+          <td><b>${w}</b></td>
           <td><input type="number" min="0" step="50" data-ship-stopdesk="${w}" value="${r.rate_desk}" style="width:110px;padding:8px 10px;border-radius:8px;border:1px solid rgba(176,107,90,.25);"></td>
           <td><input type="number" min="0" step="50" data-ship-home="${w}" value="${r.rate_home}" style="width:110px;padding:8px 10px;border-radius:8px;border:1px solid rgba(176,107,90,.25);"></td>
         </tr>`;
     }).join('');
 
-    // Écouteurs pour l'édition et suppression des produits
+    // Écouteurs d'événements
     document.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', async () => {
       const p = await DB.getProduct(b.dataset.edit);
       openModal(p);
@@ -289,14 +285,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     }));
 
     document.querySelectorAll('[data-order-del]').forEach(b => b.addEventListener('click', async () => { 
-      await DB.deleteOrder(b.dataset.orderDel); 
-      await renderAll(); 
-      toastAdmin('Commande supprimée');
+      if(confirm('Supprimer cette commande ?')){
+        await DB.deleteOrder(b.dataset.orderDel); 
+        await renderAll(); 
+        toastAdmin('Commande supprimée');
+      }
     }));
 
     document.querySelectorAll('[data-order-status]').forEach(sel => sel.addEventListener('change', async () => { 
       await DB.updateOrderStatus(sel.dataset.orderStatus, sel.value); 
-      toastAdmin('Statut mis à jour'); 
+      await renderAll();
+      toastAdmin('Statut et stock mis à jour'); 
     }));
   }
 });

@@ -157,7 +157,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       form.style.display = 'none';
       document.getElementById('order-modal-product').style.display = 'none';
       successBox.style.display = 'block';
-      if(typeof updateWishlistCounts === 'function') updateWishlistCounts();
     } else {
       alert("Une erreur est survenue lors de l'enregistrement de la commande. Veuillez réessayer.");
     }

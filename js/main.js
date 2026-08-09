@@ -92,7 +92,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   renderProductDetail();
   wireProductPageFilters();
-  updateWishlistCounts();
 });
 
 /* ---- toast ---- */
@@ -113,7 +112,6 @@ const ICONS = {
 
 /* ---- product card markup ---- */
 function productCard(p){
-  const wl = DB.getWishlist().includes(p.id);
   const isOutOfStock = (p.stock || 0) <= 0;
 
   const stockLabel = isOutOfStock 
@@ -136,7 +134,6 @@ function productCard(p){
           ${(p.images && p.images[0]) || p.image ? `<img src="${(p.images && p.images[0]) || p.image}" alt="${p.name}" class="product-photo">` : `<div class="device"></div>`}
         </div>
       </a>
-      <button class="fav-btn ${wl?'active':''}" aria-label="Ajouter aux favoris" data-fav="${p.id}">${ICONS.heart}</button>
     </div>
     <div class="product-body">
       <span class="cat-tag">${CATEGORY_LABELS[p.category] || p.category}</span>
@@ -151,15 +148,6 @@ function productCard(p){
 }
 
 function bindCardEvents(container){
-  container.querySelectorAll('[data-fav]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      const active = DB.toggleWishlist(btn.dataset.fav);
-      btn.classList.toggle('active', active);
-      toast(active ? 'Ajouté aux favoris ♥' : 'Retiré des favoris');
-      updateWishlistCounts();
-    });
-  });
   container.querySelectorAll('[data-order]').forEach(btn => {
     btn.addEventListener('click', () => { 
       if(typeof window.openOrderModal === 'function') window.openOrderModal(btn.dataset.order); 
@@ -167,9 +155,6 @@ function bindCardEvents(container){
   });
 }
 
-function updateWishlistCounts(){
-  document.querySelectorAll('[data-wishlist-count]').forEach(el => el.textContent = DB.getWishlist().length);
-}
 
 /* ---- homepage featured products (ASYNC) ---- */
 async function renderFeatured(){
@@ -285,7 +270,6 @@ async function renderProductDetail(){
   
   DB.pushRecent(p.id);
   document.title = `${p.name} — iPad Queen`;
-  const wl = DB.getWishlist().includes(p.id);
   const gallery = (p.images && p.images.length ? p.images : (p.image ? [p.image] : []));
   const isOutOfStock = (p.stock || 0) <= 0;
 
@@ -318,7 +302,6 @@ async function renderProductDetail(){
         ${stockDot}
         <div class="pd-actions">
           ${orderBtnMarkup}
-          <button class="btn btn-ghost" id="pd-fav-btn">${wl?'♥ Dans mes favoris':'♡ Ajouter aux favoris'}</button>
           <button class="btn btn-ghost" id="pd-share-btn">Partager</button>
         </div>
 
@@ -353,12 +336,6 @@ async function renderProductDetail(){
     });
   }
   
-  document.getElementById('pd-fav-btn').addEventListener('click', function(){
-    const active = DB.toggleWishlist(p.id);
-    this.textContent = active ? '♥ Dans mes favoris' : '♡ Ajouter aux favoris';
-    toast(active ? 'Ajouté aux favoris ♥' : 'Retiré des favoris');
-    updateWishlistCounts();
-  });
   
   document.getElementById('pd-share-btn').addEventListener('click', async () => {
     const url = window.location.href;
