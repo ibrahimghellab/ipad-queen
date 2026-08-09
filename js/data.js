@@ -116,11 +116,86 @@ export const DB = {
     if (error) { console.error(error); return false; }
     return true;
   },
-  async updateOrderStatus(id, status) {
-    const { error } = await supabase.from('orders').update({ status }).eq('id', id);
-    if (error) { console.error(error); return false; }
-    return true;
-  },
+async updateOrderStatus(orderId, newStatus) {
+  // 1. Récupérer la commande actuelle
+  const { data: order, error: fetchErr } = await supabase
+    .from('orders')
+    .select('*')
+    .eq('id', orderId)
+    .single();
+
+  if (fetchErr || !order) {
+    console.error("Erreur lors de la récupération de la commande :", fetchErr);
+    return false;
+  }
+
+  const oldStatus = order.status;
+
+  // Si le statut est identique, pas besoin d'exécuter de requêtes
+  if (oldStatus === newStatus) return true;
+
+  // 2. Mettre à jour le statut de la commande
+  const { error: updateErr } = await supabase
+    .from('orders')
+    .update({ status: newStatus })
+    .eq('id', orderId);
+
+  if (updateErr) {
+    console.error("Erreur lors de la mise à jour du statut :", updateErr);
+    return false;
+  }
+
+  // 3. Cas : Validation de la commande (Déduction du stock)
+  if (newStatus === 'Confirmée' && !['Confirmée', 'Expédiée', 'Livrée'].includes(oldStatus)) {
+    if (order.items && Array.isArray(order.items)) {
+      for (const item of order.items) {
+        const productId = item.productId || item.id;
+        const qtyToDeduct = item.quantity || 1;
+
+        const { data: product } = await supabase
+          .from('products')
+          .select('stock')
+          .eq('id', productId)
+          .single();
+
+        if (product) {
+          const newStock = Math.max(0, (product.stock || 0) - qtyToDeduct);
+          await supabase
+            .from('products')
+            .update({ stock: newStock })
+            .eq('id', productId);
+        }
+      }
+    }
+  }
+
+  // 4. Cas : Annulation d'une commande confirmée/expédiée (Réapprovisionnement)
+  if (newStatus === 'Annulée' && ['Confirmée', 'Expédiée'].includes(oldStatus)) {
+    if (order.items && Array.isArray(order.items)) {
+      for (const item of order.items) {
+        const productId = item.productId || item.id;
+        const qtyToAdd = item.quantity || 1;
+
+        const { data: product } = await supabase
+          .from('products')
+          .select('stock')
+          .eq('id', productId)
+          .single();
+
+        if (product) {
+          const newStock = (product.stock || 0) + qtyToAdd;
+          await supabase
+            .from('products')
+            .update({ stock: newStock })
+            .eq('id', productId);
+        }
+      }
+    }
+  }
+
+  return true;
+},
+ 
 
   // --- LIVRAISON ---
   async getShippingRates() {

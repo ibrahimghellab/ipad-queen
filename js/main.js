@@ -56,6 +56,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   /* ---- button ripple ---- */
   document.querySelectorAll('.btn').forEach(btn => {
     btn.addEventListener('click', function(e){
+      if(this.disabled) return;
       const r = document.createElement('span');
       const rect = this.getBoundingClientRect();
       const size = Math.max(rect.width, rect.height);
@@ -87,7 +88,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Chargement des données asynchrones
   renderFeatured();
   if (!document.getElementById('search-input')) {
-    // Si on n'est pas sur la page produit (qui a ses propres filtres), on charge la grille normale
     renderProductGrid();
   }
   renderProductDetail();
@@ -114,9 +114,18 @@ const ICONS = {
 /* ---- product card markup ---- */
 function productCard(p){
   const wl = DB.getWishlist().includes(p.id);
-  const stockLabel = p.stock === 0 ? `<span class="stock-dot low"><span class="dot"></span>Rupture de stock</span>`
-    : p.stock <= 2 ? `<span class="stock-dot low"><span class="dot"></span>Plus que ${p.stock} en stock</span>`
+  const isOutOfStock = (p.stock || 0) <= 0;
+
+  const stockLabel = isOutOfStock 
+    ? `<span class="stock-dot low"><span class="dot"></span>Rupture de stock</span>`
+    : p.stock <= 2 
+    ? `<span class="stock-dot low"><span class="dot"></span>Plus que ${p.stock} en stock</span>`
     : `<span class="stock-dot"><span class="dot"></span>En stock</span>`;
+
+  const actionBtn = isOutOfStock
+    ? `<button type="button" class="btn btn-disabled" disabled style="opacity:0.55;cursor:not-allowed;width:100%;">Rupture de stock</button>`
+    : `<button type="button" class="btn btn-primary" data-order="${p.id}">Commander</button>`;
+
   return `
   <div class="product-card reveal-scale in" data-id="${p.id}" data-cat="${p.category}" data-price="${p.price}" data-name="${p.name.toLowerCase()}">
     <div class="media-wrap">
@@ -130,12 +139,12 @@ function productCard(p){
       <button class="fav-btn ${wl?'active':''}" aria-label="Ajouter aux favoris" data-fav="${p.id}">${ICONS.heart}</button>
     </div>
     <div class="product-body">
-      <span class="cat-tag">${CATEGORY_LABELS[p.category]}</span>
+      <span class="cat-tag">${CATEGORY_LABELS[p.category] || p.category}</span>
       <h3><a href="product.html?id=${p.id}">${p.name}</a></h3>
-      <p class="product-specs">${p.gen} · ${p.storage} · ${p.color}</p>
+      <p class="product-specs">${p.gen || ''} · ${p.storage || ''} · ${p.color || ''}</p>
       ${stockLabel}
       <div class="card-actions">
-        <button type="button" class="btn btn-primary" data-order="${p.id}">Commander</button>
+        ${actionBtn}
       </div>
     </div>
   </div>`;
@@ -153,7 +162,6 @@ function bindCardEvents(container){
   });
   container.querySelectorAll('[data-order]').forEach(btn => {
     btn.addEventListener('click', () => { 
-      // window.openOrderModal s'assure que la fonction globale est trouvée même depuis un module
       if(typeof window.openOrderModal === 'function') window.openOrderModal(btn.dataset.order); 
     });
   });
@@ -167,7 +175,7 @@ function updateWishlistCounts(){
 async function renderFeatured(){
   const el = document.getElementById('featured-grid');
   if(!el) return;
-  const allProducts = await DB.getProducts(); // On attend la réponse de Supabase
+  const allProducts = await DB.getProducts();
   const products = allProducts.filter(p => p.featured);
   el.innerHTML = products.map(productCard).join('');
   bindCardEvents(el);
@@ -178,7 +186,6 @@ async function renderProductGrid(list){
   const el = document.getElementById('all-products-grid');
   if(!el) return;
   
-  // Si list est fournie (par le filtre), on l'utilise, sinon on télécharge le catalogue
   const products = list || await DB.getProducts();
   
   el.innerHTML = products.length ? products.map(productCard).join('') : `
@@ -207,7 +214,6 @@ async function wireProductPageFilters(){
   const params = new URLSearchParams(window.location.search);
   if(params.get('cat')) state.cat = params.get('cat');
 
-  // Téléchargement unique de tous les produits pour les filtrer localement ensuite
   const allProducts = await DB.getProducts();
 
   function apply(){
@@ -252,7 +258,6 @@ async function renderRecentlyViewed(){
   
   if(!ids.length){ if(wrap) wrap.style.display='none'; return; }
   
-  // Télécharger individuellement chaque produit récent
   const products = [];
   for (const id of ids) {
     const p = await DB.getProduct(id);
@@ -271,7 +276,7 @@ async function renderProductDetail(){
   if(!el) return;
   
   const id = new URLSearchParams(window.location.search).get('id');
-  const p = await DB.getProduct(id); // On attend la réponse de Supabase
+  const p = await DB.getProduct(id);
   
   if(!p){
     el.innerHTML = `<div class="empty-state">${ICONS.eye}<p>Ce produit n'est plus disponible.</p><a class="btn btn-primary" href="products.html" style="margin-top:16px">Voir tous les iPads</a></div>`;
@@ -282,6 +287,17 @@ async function renderProductDetail(){
   document.title = `${p.name} — iPad Queen`;
   const wl = DB.getWishlist().includes(p.id);
   const gallery = (p.images && p.images.length ? p.images : (p.image ? [p.image] : []));
+  const isOutOfStock = (p.stock || 0) <= 0;
+
+  const stockDot = isOutOfStock
+    ? '<span class="stock-dot low"><span class="dot"></span>Rupture de stock — contactez-nous pour une notification</span>'
+    : p.stock <= 2
+    ? `<span class="stock-dot low"><span class="dot"></span>Plus que ${p.stock} en stock</span>`
+    : '<span class="stock-dot"><span class="dot"></span>En stock — expédition rapide</span>';
+
+  const orderBtnMarkup = isOutOfStock
+    ? '<button type="button" class="btn btn-disabled" disabled style="opacity:0.55;cursor:not-allowed;">Rupture de stock</button>'
+    : '<button type="button" class="btn btn-primary" id="pd-order-btn">Commander</button>';
 
   el.innerHTML = `
     <div class="breadcrumb reveal in"><a href="index.html">Accueil</a> / <a href="products.html">Boutique</a> / ${p.name}</div>
@@ -295,13 +311,13 @@ async function renderProductDetail(){
         ${gallery.length > 1 ? `<div class="pd-thumbs">${gallery.map((src,i) => `<button type="button" class="pd-thumb ${i===0?'active':''}" data-thumb="${i}"><img src="${src}" alt="${p.name} ${i+1}"></button>`).join('')}</div>` : ''}
       </div>
       <div class="pd-info">
-        <span class="cat-tag">${CATEGORY_LABELS[p.category]}</span>
+        <span class="cat-tag">${CATEGORY_LABELS[p.category] || p.category}</span>
         <h1>${p.name}</h1>
-        <p class="product-specs" style="font-size:14px;margin:8px 0 16px;">${p.gen} · ${p.storage} · ${p.color} · ${p.condition}</p>
+        <p class="product-specs" style="font-size:14px;margin:8px 0 16px;">${p.gen || ''} · ${p.storage || ''} · ${p.color || ''} · ${p.condition || ''}</p>
         <div class="price-row" style="margin-bottom:10px;"><span class="price" style="font-size:30px;">${formatDZD(p.price)}</span>${p.oldPrice?`<span class="price-old">${formatDZD(p.oldPrice)}</span>`:''}</div>
-        ${p.stock===0?'<span class="stock-dot low"><span class="dot"></span>Rupture de stock — contactez-nous pour une notification</span>':p.stock<=2?`<span class="stock-dot low"><span class="dot"></span>Plus que ${p.stock} en stock</span>`:'<span class="stock-dot"><span class="dot"></span>En stock — expédition rapide</span>'}
+        ${stockDot}
         <div class="pd-actions">
-          <button type="button" class="btn btn-primary" id="pd-order-btn">Commander</button>
+          ${orderBtnMarkup}
           <button class="btn btn-ghost" id="pd-fav-btn">${wl?'♥ Dans mes favoris':'♡ Ajouter aux favoris'}</button>
           <button class="btn btn-ghost" id="pd-share-btn">Partager</button>
         </div>
@@ -309,11 +325,11 @@ async function renderProductDetail(){
         <div class="pd-specs-table">
           <h4>Spécifications</h4>
           <ul>
-            <li><span>Puce</span><b>${p.chip}</b></li>
-            <li><span>État de la batterie</span><b>${p.battery}</b></li>
-            <li><span>Appareil photo</span><b>${p.camera}</b></li>
-            <li><span>Écran</span><b>${p.display}</b></li>
-            <li><span>Accessoires inclus</span><b>${p.accessories}</b></li>
+            <li><span>Puce</span><b>${p.chip || 'Non spécifié'}</b></li>
+            <li><span>État de la batterie</span><b>${p.battery || 'Non spécifié'}</b></li>
+            <li><span>Appareil photo</span><b>${p.camera || 'Non spécifié'}</b></li>
+            <li><span>Écran</span><b>${p.display || 'Non spécifié'}</b></li>
+            <li><span>Accessoires inclus</span><b>${p.accessories || 'Aucun'}</b></li>
             <li><span>Garantie</span><b>3 mois iPad Queen</b></li>
             <li><span>Livraison</span><b>Toutes les wilayas — 24/48h</b></li>
           </ul>
@@ -330,9 +346,12 @@ async function renderProductDetail(){
     });
   });
 
-  document.getElementById('pd-order-btn').addEventListener('click', () => { 
-    if(typeof window.openOrderModal === 'function') window.openOrderModal(p.id); 
-  });
+  const pdOrderBtn = document.getElementById('pd-order-btn');
+  if(pdOrderBtn) {
+    pdOrderBtn.addEventListener('click', () => { 
+      if(typeof window.openOrderModal === 'function') window.openOrderModal(p.id); 
+    });
+  }
   
   document.getElementById('pd-fav-btn').addEventListener('click', function(){
     const active = DB.toggleWishlist(p.id);

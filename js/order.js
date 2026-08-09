@@ -58,15 +58,27 @@ document.addEventListener('DOMContentLoaded', async () => {
   function currentShippingFee(){
     const r = _shippingRates[wilayaSelect.value];
     if(!r) return 0;
-    // Utilise les noms de colonnes de Supabase: rate_desk et rate_home
     return modeSelect.value === 'stopdesk' ? (r.rate_desk || 0) : (r.rate_home || 0);
   }
 
   function refreshTotal(){
     if(!_orderProduct) return;
-    const qty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
+    
+    const maxStock = _orderProduct.stock || 1;
+    let qty = parseInt(qtyInput.value, 10) || 1;
+    
+    // Limitation de la quantité au stock maximal disponible
+    if (qty > maxStock) {
+      qty = maxStock;
+      qtyInput.value = maxStock;
+    } else if (qty < 1) {
+      qty = 1;
+      qtyInput.value = 1;
+    }
+
     const shippingFee = currentShippingFee();
     const subtotal = _orderProduct.price * qty;
+    
     totalBox.innerHTML = `
       <div class="order-total-row"><span>Sous-total (${qty} × ${formatDZD(_orderProduct.price)})</span><b>${formatDZD(subtotal)}</b></div>
       <div class="order-total-row"><span>Livraison (${modeSelect.options[modeSelect.selectedIndex].text} — ${wilayaSelect.value})</span><b>${shippingFee ? formatDZD(shippingFee) : 'À confirmer'}</b></div>
@@ -89,20 +101,45 @@ document.addEventListener('DOMContentLoaded', async () => {
     e.preventDefault();
     if(!_orderProduct) return;
     
-    submitBtn.textContent = "Envoi en cours...";
+    submitBtn.textContent = "Vérification du stock...";
     submitBtn.disabled = true;
 
+    // 1. Re-vérification en direct du stock disponible sur Supabase
+    const liveProduct = await DB.getProduct(_orderProduct.id);
+    const availableStock = liveProduct ? (liveProduct.stock || 0) : 0;
+    
     const qty = Math.max(1, parseInt(document.getElementById('o-qty').value, 10) || 1);
+
+    if (availableStock <= 0) {
+      alert("Désolé, ce produit est tombé en rupture de stock entre temps.");
+      submitBtn.textContent = "Confirmer la commande";
+      submitBtn.disabled = false;
+      closeModal();
+      return;
+    }
+
+    if (qty > availableStock) {
+      alert(`Désolé, il ne reste plus que ${availableStock} exemplaire(s) disponible(s).`);
+      qtyInput.value = availableStock;
+      refreshTotal();
+      submitBtn.textContent = "Confirmer la commande";
+      submitBtn.disabled = false;
+      return;
+    }
+
+    submitBtn.textContent = "Envoi en cours...";
+
     const shippingFee = currentShippingFee();
     const subtotal = _orderProduct.price * qty;
     
-    // Adaptation au schéma de la base de données Supabase
-    await DB.logOrder({
+    // 2. Enregistrement de la commande avec productId inclus
+    const ok = await DB.logOrder({
       customer_name: document.getElementById('o-name').value.trim(),
       customer_phone: document.getElementById('o-phone').value.trim(),
       wilaya: document.getElementById('o-wilaya').value,
       address: document.getElementById('o-address').value.trim(),
       items: [{
+        productId: _orderProduct.id, // Requis pour décrémenter le stock lors de la confirmation
         productName: _orderProduct.name,
         quantity: qty,
         priceAtPurchase: _orderProduct.price
@@ -116,29 +153,52 @@ document.addEventListener('DOMContentLoaded', async () => {
     submitBtn.textContent = "Confirmer la commande";
     submitBtn.disabled = false;
     
-    form.style.display = 'none';
-    document.getElementById('order-modal-product').style.display = 'none';
-    successBox.style.display = 'block';
-    
-    if(typeof updateWishlistCounts === 'function') updateWishlistCounts();
+    if (ok) {
+      form.style.display = 'none';
+      document.getElementById('order-modal-product').style.display = 'none';
+      successBox.style.display = 'block';
+      if(typeof updateWishlistCounts === 'function') updateWishlistCounts();
+    } else {
+      alert("Une erreur est survenue lors de l'enregistrement de la commande. Veuillez réessayer.");
+    }
   });
 
-  // Fonction globale attachée à "window" pour être appelable depuis main.js
+  // Fonction globale attachée à "window" pour être appelable depuis n'importe quel module
   window.openOrderModal = async function(productId){
     // Récupération asynchrone du produit depuis Supabase
     const p = await DB.getProduct(productId);
-    if(!p) return;
+    
+    if(!p) {
+      alert("Produit introuvable.");
+      return;
+    }
+
+    // Restriction : Ne pas ouvrir la modale si le produit est en rupture de stock
+    if ((p.stock || 0) <= 0) {
+      alert("Ce produit est actuellement en rupture de stock.");
+      return;
+    }
     
     _orderProduct = p;
     form.reset();
-    document.getElementById('o-qty').value = 1;
+
+    // Limitation du champ quantité au stock disponible
+    const oQty = document.getElementById('o-qty');
+    oQty.value = 1;
+    oQty.min = 1;
+    oQty.max = p.stock;
+
     form.style.display = 'block';
     document.getElementById('order-modal-product').style.display = 'flex';
     successBox.style.display = 'none';
     
     document.getElementById('order-modal-product').innerHTML = `
       <div class="order-modal-thumb">${(p.images && p.images[0]) || p.image ? `<img src="${(p.images && p.images[0]) || p.image}" alt="${p.name}">` : ''}</div>
-      <div><b>${p.name}</b><span>${formatDZD(p.price)}</span></div>`;
+      <div>
+        <b>${p.name}</b>
+        <span>${formatDZD(p.price)}</span>
+        <small style="display:block;color:var(--ink-soft);font-size:11px;margin-top:2px;">Stock disponible : ${p.stock}</small>
+      </div>`;
       
     document.getElementById('o-whatsapp-link').href = waLink(p.name);
     modal.classList.add('open');
