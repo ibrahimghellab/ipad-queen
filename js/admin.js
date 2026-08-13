@@ -2,6 +2,7 @@
    iPad Queen — Admin dashboard (Version Supabase & Auth)
    ============================================================ */
 import { DB, CATEGORY_LABELS, formatDZD, supabase } from './data.js';
+import imageCompression from 'https://cdn.jsdelivr.net/npm/browser-image-compression@2.0.2/+esm';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const loginView = document.getElementById('login-view');
@@ -84,30 +85,45 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   imgFileInput.addEventListener('change', async () => {
-    const files = Array.from(imgFileInput.files || []);
-    let skippedSize = 0, skippedMax = 0, failed = 0;
-    for(const file of files){
-      if(currentImages.length >= MAX_IMAGES){ skippedMax++; continue; }
-      if(file.size > 8 * 1024 * 1024){ skippedSize++; continue; }
-      try{
-        const url = await DB.uploadProductImage(file);
-        if(url){
-          currentImages.push(url);
-          renderImagesGrid();
-        } else {
-          failed++;
-        }
-      }catch(e){
-        console.error('Erreur upload image:', e);
+  const files = Array.from(imgFileInput.files || []);
+  let skippedMax = 0, failed = 0;
+
+  for(const file of files){
+    if(currentImages.length >= MAX_IMAGES){ skippedMax++; continue; }
+
+    try {
+      // 1. Paramètres de compression (Objectif : ~150 Ko maximum en WebP)
+      const options = {
+        maxSizeMB: 0.15, 
+        maxWidthOrHeight: 1024,
+        useWebWorker: true,
+        fileType: 'image/webp'
+      };
+
+      // 2. On compresse le fichier AVANT de l'envoyer
+      toastAdmin('Compression en cours...'); 
+      const compressedFile = await imageCompression(file, options);
+
+      // 3. On envoie le fichier compressé à ta base de données
+      const url = await DB.uploadProductImage(compressedFile);
+
+      if(url){
+        currentImages.push(url);
+        renderImagesGrid();
+      } else {
         failed++;
       }
+    } catch(e) {
+      console.error('Erreur upload ou compression image:', e);
+      failed++;
     }
-    if(skippedMax) toastAdmin(`Maximum ${MAX_IMAGES} photos par produit`);
-    else if(skippedSize) toastAdmin('Une image dépassait 8 Mo et a été ignorée');
-    else if(failed) toastAdmin("Une image n'a pas pu être téléversée");
-    imgFileInput.value = '';
-  });
+  }
 
+  if(skippedMax) toastAdmin(`Maximum ${MAX_IMAGES} photos par produit`);
+  else if(failed) toastAdmin("Une image n'a pas pu être traitée ou téléversée");
+  
+  imgFileInput.value = '';
+});
   const imgUrlInput = document.getElementById('f-image-url');
   document.getElementById('f-image-url-add').addEventListener('click', () => {
     const url = imgUrlInput.value.trim();
@@ -241,13 +257,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         </td>
       </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--ink-soft);padding:26px;">Aucun produit pour le moment.</td></tr>`;
 
-    // Rendu table commandes
+    // Rendu table commandes (MISE À JOUR ICI POUR AFFICHER LA COMMUNE ET LE TYPE DE LIVRAISON)
     const ORDER_STATUSES = ['Nouvelle','Confirmée','Expédiée','Livrée','Annulée'];
     document.getElementById('admin-orders-table').innerHTML = orders.map(o => `
       <tr>
-        <td><b>${o.customer_name || '—'}</b><br><span style="color:var(--ink-soft);font-size:12px;">${o.customer_phone || ''}${o.address ? ' · ' + o.address : ''}</span>${o.notes ? `<br><span style="color:var(--ink-soft);font-size:11.5px;">📝 ${o.notes}</span>` : ''}</td>
+        <td><b>${o.customer_name || '—'}</b><br><span style="color:var(--ink-soft);font-size:12px;">${o.customer_phone || ''}<br>${o.address || ''}</span>${o.notes ? `<br><span style="color:var(--ink-soft);font-size:11.5px;">📝 ${o.notes}</span>` : ''}</td>
         <td>${o.items ? o.items.map(i => `${i.productName} (×${i.quantity})`).join(', ') : '—'}</td>
-        <td>${o.wilaya || '—'}</td>
+        <td>
+          <b>${o.wilaya || '—'}</b>
+          ${o.commune ? `<br><span style="color:var(--ink-soft);font-size:12px;">${o.commune}</span>` : ''}
+          ${o.delivery_type ? `<br><span style="display:inline-block;margin-top:4px;color:var(--ink);font-size:10px;background:#f0f0f0;padding:2px 6px;border-radius:4px;">${o.delivery_type === 'stopdesk' ? '📦 Stop Desk' : '🏠 À domicile'}</span>` : ''}
+        </td>
         <td>${formatDZD(o.total || 0)}${o.shipping_fee ? `<br><span style="color:var(--ink-soft);font-size:11px;">dont ${formatDZD(o.shipping_fee)} livraison</span>` : ''}</td>
         <td>
           <select class="select-pill" style="padding:6px 10px;font-size:12px;" data-order-status="${o.id}">

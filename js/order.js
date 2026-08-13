@@ -1,10 +1,10 @@
 /* ============================================================
-   iPad Queen — On-site ordering (Version Module / Supabase)
+   iPad Queen — On-site ordering (Version Wilaya / Commune)
    ============================================================ */
 import { DB, formatDZD, waLink } from './data.js';
 
 let _orderProduct = null;
-let _shippingRates = {}; // Cache pour les tarifs de livraison
+let _shippingRates = {}; 
 
 document.addEventListener('DOMContentLoaded', async () => {
   // Chargement dynamique des tarifs et wilayas depuis Supabase
@@ -25,6 +25,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <div><label>Nom complet</label><input id="o-name" required placeholder="Votre nom"></div>
           <div><label>Téléphone</label><input id="o-phone" required placeholder="05XX XX XX XX" inputmode="tel"></div>
           <div><label>Wilaya</label><select id="o-wilaya" required></select></div>
+          <div><label>Commune</label><select id="o-commune" required><option value="">Sélectionnez d'abord une wilaya</option></select></div>
           <div><label>Livraison</label>
             <select id="o-delivery-mode" required>
               <option value="home">À domicile</option>
@@ -33,7 +34,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           </div>
           <div><label>Quantité</label><input id="o-qty" type="number" min="1" value="1" required></div>
         </div>
-        <div style="margin-top:14px;"><label>Adresse de livraison</label><input id="o-address" required placeholder="Adresse complète, commune"></div>
+        <div style="margin-top:14px;"><label>Adresse de livraison</label><input id="o-address" required placeholder="Quartier, rue, bâtiment..."></div>
         <div style="margin-top:14px;"><label>Note (optionnel)</label><input id="o-note" placeholder="Précision sur votre commande"></div>
         <div class="order-total-box" id="order-total-box"></div>
         <button type="submit" class="btn btn-primary btn-block" style="margin-top:18px;" id="btn-submit-order">Confirmer la commande</button>
@@ -48,10 +49,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     </div>
   </div>`;
 
-  // Remplissage dynamique de la liste des wilayas depuis Supabase
   const wilayaSelect = document.getElementById('o-wilaya');
+  const communeSelect = document.getElementById('o-commune');
+
+  // Remplissage de la liste des wilayas avec une option par défaut
   if (wilayaSelect) {
-    wilayaSelect.innerHTML = wilayasList.map(w => `<option value="${w}">${w}</option>`).join('');
+    wilayaSelect.innerHTML = `<option value="">Choisir la wilaya...</option>` + wilayasList.map(w => `<option value="${w}">${w}</option>`).join('');
+  }
+
+  // Chargement dynamique des communes au changement de Wilaya
+  async function updateCommunesList() {
+    const selectedWilaya = wilayaSelect.value;
+    if (!selectedWilaya || !communeSelect) {
+      communeSelect.innerHTML = '<option value="">Sélectionnez d\'abord une wilaya</option>';
+      return;
+    }
+
+    communeSelect.innerHTML = '<option value="">Chargement des communes...</option>';
+    const communes = await DB.getCommunesByWilaya(selectedWilaya);
+
+    if (!communes.length) {
+      communeSelect.innerHTML = '<option value="">Aucune commune trouvée</option>';
+    } else {
+      communeSelect.innerHTML = communes.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
+    }
   }
 
   const modeSelect = document.getElementById('o-delivery-mode');
@@ -72,7 +93,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const maxStock = _orderProduct.stock || 1;
     let qty = parseInt(qtyInput.value, 10) || 1;
     
-    // Limitation de la quantité au stock maximal disponible
     if (qty > maxStock) {
       qty = maxStock;
       qtyInput.value = maxStock;
@@ -86,11 +106,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     
     totalBox.innerHTML = `
       <div class="order-total-row"><span>Sous-total (${qty} × ${formatDZD(_orderProduct.price)})</span><b>${formatDZD(subtotal)}</b></div>
-      <div class="order-total-row"><span>Livraison (${modeSelect.options[modeSelect.selectedIndex].text} — ${wilayaSelect.value})</span><b>${shippingFee ? formatDZD(shippingFee) : 'À confirmer'}</b></div>
+      <div class="order-total-row"><span>Livraison (${modeSelect.options[modeSelect.selectedIndex].text} — ${wilayaSelect.value || 'Non choisie'})</span><b>${shippingFee ? formatDZD(shippingFee) : 'À confirmer'}</b></div>
       <div class="order-total-row order-total-final"><span>Total</span><b>${formatDZD(subtotal + shippingFee)}</b></div>`;
   }
   
-  [wilayaSelect, modeSelect, qtyInput].forEach(el => el && el.addEventListener('change', refreshTotal));
+  // Écouteurs d'événements
+  if (wilayaSelect) {
+    wilayaSelect.addEventListener('change', () => {
+      updateCommunesList();
+      refreshTotal();
+    });
+  }
+
+  [modeSelect, qtyInput].forEach(el => el && el.addEventListener('change', refreshTotal));
   if (qtyInput) qtyInput.addEventListener('input', refreshTotal);
 
   const modal = document.getElementById('order-modal');
@@ -136,11 +164,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const shippingFee = currentShippingFee();
     const subtotal = _orderProduct.price * qty;
     
-    // Enregistrement de la commande
+    // Enregistrement de la commande avec commune et delivery_type
     const ok = await DB.logOrder({
       customer_name: document.getElementById('o-name').value.trim(),
       customer_phone: document.getElementById('o-phone').value.trim(),
       wilaya: document.getElementById('o-wilaya').value,
+      commune: document.getElementById('o-commune').value,
+      delivery_type: document.getElementById('o-delivery-mode').value,
       address: document.getElementById('o-address').value.trim(),
       items: [{
         productId: _orderProduct.id,
@@ -182,6 +212,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     
     _orderProduct = p;
     form.reset();
+    
+    // Réinitialiser la liste des communes à l'ouverture
+    if(communeSelect) communeSelect.innerHTML = '<option value="">Sélectionnez d\'abord une wilaya</option>';
 
     const oQty = document.getElementById('o-qty');
     if (oQty) {

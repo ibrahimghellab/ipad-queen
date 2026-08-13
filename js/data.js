@@ -49,10 +49,12 @@ export const DB = {
     const fileExt = file.name.split('.').pop().toLowerCase();
     const fileName = `product-${Date.now()}-${Math.random().toString(36).slice(2)}.${fileExt}`;
     const filePath = `products/${fileName}`;
+    
     const { data, error } = await supabase.storage.from(STORAGE_BUCKET).upload(filePath, file, {
-      cacheControl: '3600',
+      cacheControl: '31536000', // <-- LE CHANGEMENT IMPORTANT EST ICI
       upsert: false
     });
+    
     if (error) {
       console.error('Erreur upload image:', error);
       return null;
@@ -213,6 +215,26 @@ export const DB = {
     const { error } = await supabase.from('shipping_rates').upsert(ratesArray, { onConflict: 'wilaya' });
     if (error) { console.error(error); return false; }
     return true;
+  },
+
+  // --- COMMUNES ---
+  async getCommunesByWilaya(wilayaString) {
+    if (!wilayaString) return [];
+    
+    // Extraire le code à 2 chiffres (ex: "16" depuis "16 - Alger")
+    const code = wilayaString.split('-')[0].trim().padStart(2, '0');
+
+    const { data, error } = await supabase
+      .from('communes')
+      .select('*')
+      .eq('wilaya_code', code)
+      .order('name', { ascending: true });
+
+    if (error) {
+      console.error('Erreur chargement communes:', error);
+      return [];
+    }
+    return data || [];
   },
 
   // --- ADMIN ---

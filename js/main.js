@@ -131,7 +131,7 @@ function productCard(p){
         <div class="product-media">
           <span class="price-tag">${formatDZD(p.price)}</span>
           ${p.badge ? `<span class="badge">★ ${p.badge}</span>` : ''}
-          ${(p.images && p.images[0]) || p.image ? `<img src="${(p.images && p.images[0]) || p.image}" alt="${p.name}" class="product-photo">` : `<div class="device"></div>`}
+         ${(p.images && p.images[0]) || p.image ? `<img src="${(p.images && p.images[0]) || p.image}" loading="lazy" alt="${p.name}" class="product-photo">` : `<div class="device"></div>`}
         </div>
       </a>
     </div>
